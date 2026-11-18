@@ -34,6 +34,20 @@ export interface CdekGateway {
     getOrder(uuid: string): Promise<CdekOrderInfo | null>;
 }
 
+export interface FfOrderInfo { id: string; state: string | null; trackingNumber: string | null }
+
+/** Кабинет фулфилмента СДЭК (Orderadmin): заказ создаётся на складе, склад сам передаёт его в СДЭК. */
+export interface FfGateway {
+    createOrder(dealId: number, body: Record<string, any>): Promise<{ id: string }>;
+    findByExtId(extId: string): Promise<FfOrderInfo | null>;
+    /** Справочники кабинета: только чтение, выполняются и в тестовом режиме. */
+    offerIdsBySku(skus: string[]): Promise<Map<string, number>>;
+    localityId(city: string): Promise<number | null>;
+    rateId(tariffCode: number): Promise<number | null>;
+    deliveryServiceId(): Promise<number | null>;
+    servicePointId(code: string): Promise<number | null>;
+}
+
 export interface IikoGateway {
     createWriteoff(dealId: number, body: Record<string, any>): Promise<{ id: string | null }>;
 }
@@ -43,6 +57,6 @@ export interface OnecGateway {
     createDocument(dealId: number, documentName: string, body: Record<string, any>): Promise<{ ref: string | null; number: string | null }>;
 }
 
-export interface Gateways { amo: AmoGateway; cdek: CdekGateway; iiko: IikoGateway; onec: OnecGateway }
+export interface Gateways { amo: AmoGateway; cdek: CdekGateway; ff?: FfGateway; iiko: IikoGateway; onec: OnecGateway }
 
 export interface Alerter { send(text: string): Promise<void> }

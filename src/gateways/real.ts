@@ -1,7 +1,7 @@
 import { HubConfig } from '../config/config';
 import { Store } from '../store/store';
 import { logger } from '../config/logger';
-import { AmoDeal, AmoDealItem, AmoGateway, CdekGateway, CdekOrderInfo, Gateways, IikoGateway, OnecGateway, Alerter } from './types';
+import { AmoDeal, AmoDealItem, AmoGateway, CdekGateway, CdekOrderInfo, FfGateway, FfOrderInfo, Gateways, IikoGateway, OnecGateway, Alerter } from './types';
 
 /* eslint-disable @typescript-eslint/no-var-requires */
 
@@ -149,6 +149,82 @@ export class RealCdekGateway implements CdekGateway {
     }
 }
 
+const eq = (field: string, value: string | number) => ({ 'filter[0][type]': 'eq', 'filter[0][field]': field, 'filter[0][value]': value });
+const first = (d: any): any[] => (Object.values(d?._embedded || {})[0] as any[]) || [];
+
+export class RealFfGateway implements FfGateway {
+    private cache = new Map<string, { at: number; value: any }>();
+    constructor(private cfg: HubConfig, private out: Outbound, private client: any = null) {}
+    private api(): any {
+        if (!this.client) this.client = require('../../connectors/fulfillment/orderadmin-client');
+        return this.client;
+    }
+    private async cached<T>(key: string, load: () => Promise<T>): Promise<T> {
+        const hit = this.cache.get(key);
+        if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.value;
+        const value = await load();
+        this.cache.set(key, { at: Date.now(), value });
+        return value;
+    }
+
+    async createOrder(dealId: number, body: Record<string, any>): Promise<{ id: string }> {
+        return this.out.write('ff', 'create_order', dealId, body, async () => {
+            const res = await this.api().post('/api/products/order', body);
+            if (!res?.id) throw new Error(`Кабинет фулфилмента не вернул id заказа: ${JSON.stringify(res).slice(0, 500)}`);
+            return { id: String(res.id) };
+        }, { id: `dry-${dealId}` });
+    }
+
+    async findByExtId(extId: string): Promise<FfOrderInfo | null> {
+        if (this.cfg.mode !== 'live') return null;
+        const rows = first(await this.api().get('/api/products/order', { per_page: 5, ...eq('extId', extId) }));
+        const o = rows.find((x: any) => !['cancel', 'canceled', 'cancelled', 'deleted'].includes(String(x.state)));
+        return o ? toFfInfo(o) : null;
+    }
+
+    async offerIdsBySku(skus: string[]): Promise<Map<string, number>> {
+        const all: any[] = await this.cached('offers', () => this.api().getAllOffers());
+        const m = new Map<string, number>();
+        for (const o of all) if (o.sku && skus.includes(String(o.sku)) && o.state !== 'inactive') m.set(String(o.sku), Number(o.id));
+        return m;
+    }
+
+    async localityId(city: string): Promise<number | null> {
+        return this.cached(`loc:${city.toLowerCase()}`, async () => {
+            const rows = first(await this.api().get('/api/locations/localities', { per_page: 5, ...eq('name', city) }));
+            return rows[0]?.id ? Number(rows[0].id) : null;
+        });
+    }
+
+    async rateId(tariffCode: number): Promise<number | null> {
+        return this.cached(`rate:${tariffCode}`, async () => {
+            const rows = first(await this.api().get('/api/delivery-services/rates', { per_page: 20, ...eq('extId', String(tariffCode)) }));
+            const r = rows.find((x: any) => x.state === 'active') || rows[0];
+            return r?.id ? Number(r.id) : null;
+        });
+    }
+
+    async deliveryServiceId(): Promise<number | null> {
+        if (this.cfg.ff.deliveryServiceId) return this.cfg.ff.deliveryServiceId;
+        return this.cached('ds', async () => {
+            const rows = first(await this.api().get('/api/delivery-services', { per_page: 5, ...eq('extId', 'cdek') }));
+            return rows[0]?.id ? Number(rows[0].id) : null;
+        });
+    }
+
+    async servicePointId(code: string): Promise<number | null> {
+        return this.cached(`sp:${code}`, async () => {
+            const rows = first(await this.api().get('/api/delivery-services/service-points', { per_page: 5, ...eq('extId', code) }));
+            return rows[0]?.id ? Number(rows[0].id) : null;
+        });
+    }
+}
+
+export function toFfInfo(o: any): FfOrderInfo {
+    const dr = o?._embedded?.deliveryRequest || o?.deliveryRequest || {};
+    return { id: String(o.id), state: o.state ? String(o.state) : null, trackingNumber: dr.trackingNumber ? String(dr.trackingNumber) : null };
+}
+
 export class RealIikoGateway implements IikoGateway {
     constructor(private out: Outbound, private client: any = null) {}
     private api(): any {
@@ -204,6 +280,7 @@ export function buildGateways(cfg: HubConfig, store: Store): Gateways {
     return {
         amo: new RealAmoGateway(cfg, out),
         cdek: new RealCdekGateway(cfg, out),
+        ff: new RealFfGateway(cfg, out),
         iiko: new RealIikoGateway(out),
         onec: new RealOnecGateway(cfg, out)
     };

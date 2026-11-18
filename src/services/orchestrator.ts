@@ -3,6 +3,7 @@ import { EVENTS, opKey, CdekStatusPayload } from '../contracts/events';
 import { AmoDeal, Gateways } from '../gateways/types';
 import { ProductMapRow, ShipmentRow, Store } from '../store/store';
 import { buildCdekOrder, buildDestination } from './cdek-order';
+import { buildFfOrder, FfDataError } from './ff-order';
 import { ShipmentIntent, normalizePhone, readIntent } from './intent';
 
 /** Ошибка, которую бессмысленно повторять: виноваты данные, а не сеть. */
@@ -141,6 +142,8 @@ export class Orchestrator {
 
         await this.store.saveShipment(deal.id, { ...this.intentColumns(intent), state: 'validated', error: null });
 
+        if (this.cfg.ff.enabled) return this.createFfOrder(deal, intent, map);
+
         // Если прошлый запуск упал после создания заказа в СДЭК, но до записи uuid,
         // заказ с номером сделки уже существует: берём его, а не создаём второй.
         const prior = await this.gw.cdek.findByImNumber(String(deal.id));
@@ -166,6 +169,40 @@ export class Orchestrator {
         return 'заявка СДЭК создана';
     }
 
+    /** Заказ на складе фулфилмента СДЭК: склад сам соберёт посылку и передаст её в СДЭК. */
+    private async createFfOrder(deal: AmoDeal, intent: ShipmentIntent, map: Map<number, ProductMapRow>): Promise<string> {
+        const ff = this.gw.ff;
+        if (!ff) throw new Error('Канал фулфилмента включён (SHIPMENT_CHANNEL=ff), но шлюз не подключён');
+        const prior = await ff.findByExtId(String(deal.id));
+        let id: string;
+        if (prior) {
+            id = prior.id;
+        } else {
+            let body: Record<string, any>;
+            try {
+                body = await buildFfOrder(deal, intent, map, this.cfg, ff);
+            } catch (e: any) {
+                if (e instanceof FfDataError) return this.failShipment(deal, `Заказ на складе фулфилмента не создан:\n• ${e.message}`);
+                throw e;
+            }
+            try {
+                id = (await ff.createOrder(deal.id, body)).id;
+            } catch (e: any) {
+                const status = e?.response?.status;
+                if (status >= 400 && status < 500 && status !== 429) {
+                    const reason = JSON.stringify(e.response?.data?.validation_messages || e.response?.data?.detail || e.response?.data || e.message).slice(0, 600);
+                    return this.failShipment(deal, `Кабинет фулфилмента отклонил заказ: ${reason}`);
+                }
+                throw e;
+            }
+        }
+        await this.store.saveShipment(deal.id, { state: 'cdek_created', cdek_uuid: `ff:${id}`, cdek_number: prior?.trackingNumber || null });
+        await this.gw.amo.addNote(deal.id, `Заказ создан на складе фулфилмента СДЭК${prior ? ' (найден существующий)' : ''}, № ${id}. Трек-номер появится в поле трека, когда склад передаст посылку в СДЭК.`);
+        if (prior?.trackingNumber) await this.writeTrack(deal.id, prior.trackingNumber);
+        if (this.cfg.amo.stages.created) await this.gw.amo.setStage(deal.id, this.cfg.amo.stages.created, deal.pipeline_id);
+        return 'заказ на складе фулфилмента создан';
+    }
+
     private async failShipment(deal: { id: number; responsible_user_id: number | null; pipeline_id: number | null }, text: string): Promise<string> {
         await this.store.saveShipment(deal.id, { state: 'error', error: text });
         await this.gw.amo.addNote(deal.id, text);
@@ -181,6 +218,13 @@ export class Orchestrator {
             await this.gw.amo.addNote(deal.id, text);
             await this.gw.amo.addTask(deal.id, text, deal.responsible_user_id);
             return 'способ отправки изменён после создания заявки';
+        }
+        if (String(shipment.cdek_uuid || '').startsWith('ff:')) {
+            await this.store.saveShipment(deal.id, { address_hash: intent.hash });
+            const text = 'Адрес изменён, а заказ уже создан на складе фулфилмента. Хаб не меняет его автоматически: исправьте адрес в кабинете seller.ffcdek.ru.';
+            await this.gw.amo.addNote(deal.id, text);
+            await this.gw.amo.addTask(deal.id, text, deal.responsible_user_id);
+            return 'адрес изменён, заказ на складе нужно поправить вручную';
         }
         const map = await this.store.getProductMap(deal.items.map(i => i.amo_product_id));
         const errors = this.validate(deal, intent, map).filter(x => /Город|Адрес|ПВЗ|Тип доставки|Страна/.test(x));

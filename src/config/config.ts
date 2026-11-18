@@ -52,6 +52,14 @@ export interface HubConfig {
         deliveredCodes: string[];
         returnedCodes: string[];
     };
+    ff: {
+        enabled: boolean;
+        shopId: number | null;
+        deliveryServiceId: number | null;
+        byWarehouse: Record<string, { warehouse: number; sender: number }>;
+        paymentState: string;
+        extra: Record<string, any>;
+    };
     iiko: {
         writeoffEnabled: boolean;
         organizationId: string | null;
@@ -134,6 +142,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): HubConfig {
             shippedCodes: list(env.CDEK_SHIPPED_CODES || 'RECEIVED_AT_SHIPMENT_WAREHOUSE,READY_FOR_SHIPMENT_IN_SENDER_CITY,TAKEN_BY_TRANSPORTER_FROM_SENDER_CITY'),
             deliveredCodes: list(env.CDEK_DELIVERED_CODES || 'DELIVERED'),
             returnedCodes: list(env.CDEK_RETURNED_CODES || 'NOT_DELIVERED')
+        },
+        ff: {
+            enabled: String(env.SHIPMENT_CHANNEL || 'cdek').toLowerCase() === 'ff',
+            shopId: num(env.FF_SHOP_ID),
+            deliveryServiceId: num(env.FF_DELIVERY_SERVICE_ID),
+            byWarehouse: json('FF_BY_WAREHOUSE', env.FF_BY_WAREHOUSE) as any,
+            paymentState: env.FF_PAYMENT_STATE || 'not_paid',
+            extra: json('FF_ORDER_EXTRA_JSON', env.FF_ORDER_EXTRA_JSON)
         },
         iiko: {
             writeoffEnabled: flag(env.IIKO_WRITEOFF_ENABLED),

@@ -13,7 +13,7 @@ async function main() {
     });
     const { rows } = await pool.query(
         `SELECT cdek_uuid FROM shipments
-          WHERE cdek_uuid IS NOT NULL AND cdek_uuid NOT LIKE 'dry-%' AND state IN ('cdek_created', 'shipped')
+          WHERE cdek_uuid IS NOT NULL AND cdek_uuid NOT LIKE 'dry-%' AND cdek_uuid NOT LIKE 'ff:%' AND state IN ('cdek_created', 'shipped')
           ORDER BY updated_at LIMIT 100`
     );
     await pool.end();

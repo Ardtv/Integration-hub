@@ -29,6 +29,15 @@ class OrderadminClient {
         return r.data;
     }
 
+    static async post(path, body) {
+        const t = await this.getToken();
+        const r = await axios.post(`${BASE}${path}`, body, {
+            timeout: TIMEOUT,
+            headers: { Authorization: `Bearer ${t}`, Accept: 'application/json', 'Content-Type': 'application/json' }
+        });
+        return r.data;
+    }
+
     static async getAllOffers() {
         const all = [];
         for (let page = 1; page <= 50; page++) {

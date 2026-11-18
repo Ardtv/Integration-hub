@@ -10,6 +10,7 @@ BLOCK=$(cat <<CRON
 # >>> integration-hub
 */5 * * * * $ROOT/scripts/healthcheck.sh >> $LOG/healthcheck.log 2>&1
 */10 * * * * cd $ROOT && $NODE connectors/cdek/poll-status.js >> $LOG/cdek-poll.log 2>&1
+*/10 * * * * cd $ROOT && $NODE connectors/fulfillment/poll-orders.js >> $LOG/ff-orders.log 2>&1
 17 * * * * cd $ROOT && $NODE connectors/iiko/sync-menu.js >> $LOG/iiko-menu.log 2>&1
 47 * * * * cd $ROOT && $NODE connectors/fulfillment/sync-stock.js >> $LOG/ff-stock.log 2>&1
 30 3 * * * $ROOT/scripts/backup-db.sh >> $LOG/backup.log 2>&1

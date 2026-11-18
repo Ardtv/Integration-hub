@@ -90,6 +90,19 @@ function fakeGateways() {
             async findByImNumber(n) { return gw.existingByNumber[n] || null; },
             async getOrder(uuid) { return cdekOrders.get(uuid) || null; }
         },
+        ff: {
+            async createOrder(id, body) {
+                if (gw.failNext.ffCreate) { const e = gw.failNext.ffCreate; gw.failNext.ffCreate = null; throw e; }
+                calls.push({ sys: 'ff', op: 'createOrder', id, body });
+                return { id: String(9000 + id) };
+            },
+            async findByExtId() { return null; },
+            async offerIdsBySku(skus) { return new Map(skus.filter(s => s !== 'NOSTOCK').map(s => [s, 100 + Number(String(s).replace(/\D/g, '') || 0)])); },
+            async localityId(city) { return city ? 183123 : null; },
+            async rateId(t) { return t ? 1000 + t : null; },
+            async deliveryServiceId() { return 1; },
+            async servicePointId(code) { return code ? 555 : null; }
+        },
         iiko: {
             async createWriteoff(id, body) {
                 if (gw.failNext.iiko) { const e = gw.failNext.iiko; if (!gw.failAlways) gw.failNext.iiko = null; throw e; }

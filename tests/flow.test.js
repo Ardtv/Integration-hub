@@ -449,3 +449,48 @@ test('списание IIKO: склад по полю «Склад» сделк�
     assert.equal(wo.items[0].amountUnit, undefined);
     await hub.close();
 });
+
+const FF = { ...DOSTAVKA, SHIPMENT_CHANNEL: 'ff', FF_SHOP_ID: '220301', IIKO_WRITEOFF_ENABLED: 'false', API_1C_ENABLED: 'false',
+    FF_BY_WAREHOUSE: '{"Астана":{"warehouse":23692,"sender":25072},"Алматы":{"warehouse":23693,"sender":25073}}' };
+
+test('фулфилмент: заказ создаётся на складе по полю «Склад», в СДЭК напрямую ничего не уходит', async () => {
+    const hub = await makeHub(FF);
+    hub.gw.deals.set(51, makeDeal(51, { fields: { 208: 'Астана', 209: 'Доставка', [IDS.field.address]: 'г. Астана, ул. Тестовая 1' } }));
+    await hub.dealChanged(51);
+    const sh = await hub.store.getShipment(51);
+    assert.equal(sh.state, 'cdek_created', sh.error);
+    assert.equal(sh.cdek_uuid, 'ff:9051');
+    assert.equal(hub.count('cdek', 'createOrder'), 0);
+    const b = hub.last('ff', 'createOrder').body;
+    assert.equal(b.shop, 220301);
+    assert.equal(b.extId, '51');
+    assert.equal(b.paymentState, 'not_paid');
+    assert.deepEqual(b.eav, { 'order-reserve-warehouse': 23692 });
+    assert.deepEqual(b.orderProducts, [{ productOffer: 111, count: 2, price: 5000 }, { productOffer: 112, count: 1, price: 5000 }]);
+    assert.deepEqual(b.deliveryRequest, { deliveryService: 1, rate: 1137, sender: 25072 });
+    assert.deepEqual(b.address, { locality: 183123, notFormal: 'г. Астана, ул. Тестовая 1' });
+    assert.equal(b.phone, '+77010000001');
+
+    // Состояние склада приходит тем же событием статуса: трек пишется в сделку, отгрузка двигает отправку
+    await hub.cdekStatus('ff:9051', 'DELIVERY', { cdek_number: '1122334455' });
+    assert.equal(hub.gw.deals.get(51).fields[IDS.field.track], '1122334455');
+    await hub.close();
+});
+
+test('фулфилмент: склад Алматы, ПВЗ и товар без остатка', async () => {
+    const hub = await makeHub({ ...FF, AMO_FIELD_DELIVERY_TYPE: String(IDS.field.type) });
+    hub.gw.deals.set(52, makeDeal(52, { fields: { 208: 'Алматы', [IDS.field.type]: 'ПВЗ', [IDS.field.pvz]: 'ALA12' } }));
+    await hub.dealChanged(52);
+    const b = hub.last('ff', 'createOrder').body;
+    assert.equal(b.eav['order-reserve-warehouse'], 23693);
+    assert.deepEqual(b.deliveryRequest, { deliveryService: 1, rate: 1136, sender: 25073, servicePoint: 555 });
+    assert.equal(b.address, undefined);
+
+    await hub.store.setProductMap(11, { cdek_sku: 'NOSTOCK' });
+    hub.gw.deals.set(53, makeDeal(53, { fields: { 208: 'Астана', [IDS.field.address]: 'г. Астана, ул. Тестовая 1' } }));
+    await hub.dealChanged(53);
+    const sh = await hub.store.getShipment(53);
+    assert.equal(sh.state, 'error');
+    assert.match(sh.error, /нет на складе фулфилмента/);
+    await hub.close();
+});
