@@ -24,47 +24,53 @@ const SKU = {
     SKU015: ["INSTINCT Zeep's Focus & Energy (20pcs)", 50]
 };
 
-// ID товара amo → артикул склада
+// ID товара amo → артикул склада фулфилмента → код товара IIKO (sku в меню «Site and bot»)
 const MAP = [
-    [1998919, 'Mind booster 120 капсул', 'SKU001'],
-    [1998911, 'Body booster 120 капсул', 'SKU002'],
-    [1998915, 'Mind drops 15ml', 'SKU003'],
-    [1998905, 'Body drops 15ml', 'SKU004'],
-    [1998897, 'Mind drops 30ml', 'SKU005'],
-    [1998913, 'Mind drops 30ml (в новой упаковке)', 'SKU005'],
-    [1901096, 'Mind Drops 30мл.', 'SKU005'],
-    [1998907, 'Body drops 30ml', 'SKU006'],
-    [1998895, 'Body drops 30ml (в новой упаковке)', 'SKU006'],
-    [1901094, 'Body Drops 30мл.', 'SKU006'],
-    [1998929, 'Full energy drops 15ml', 'SKU007'],
-    [1998923, 'Brain storm 15ml', 'SKU008'],
-    [1998935, 'Zen mode 15ml', 'SKU009'],
-    [1998927, 'Full energy drops 30ml', 'SKU010'],
-    [1998921, 'Brain storm drops 30ml', 'SKU011'],
-    [1998933, 'Zen mode drops 30ml', 'SKU012'],
-    [1998901, 'Zeep`s men`s health NEW', 'SKU013'],
-    [1998903, 'Zeep`s relax time NEW', 'SKU014'],
-    [1998899, 'Zeep`s focus energy berry NEW', 'SKU015']
+    [1998919, 'Mind booster 120 капсул', 'SKU001', '00149'],
+    [1998911, 'Body booster 120 капсул', 'SKU002', '00095'],
+    [1998915, 'Mind drops 15ml', 'SKU003', '00081'],
+    [1998905, 'Body drops 15ml', 'SKU004', '00084'],
+    [1998897, 'Mind drops 30ml', 'SKU005', '00066'],
+    [1998913, 'Mind drops 30ml (в новой упаковке)', 'SKU005', '00334'],
+    [1901096, 'Mind Drops 30мл.', 'SKU005', null],
+    [1998907, 'Body drops 30ml', 'SKU006', '00083'],
+    [1998895, 'Body drops 30ml (в новой упаковке)', 'SKU006', '00335'],
+    [1901094, 'Body Drops 30мл.', 'SKU006', null],
+    [1998929, 'Full energy drops 15ml', 'SKU007', '00154'],
+    [1998923, 'Brain storm 15ml', 'SKU008', '00155'],
+    [1998935, 'Zen mode 15ml', 'SKU009', '00156'],
+    [1998927, 'Full energy drops 30ml', 'SKU010', '00080'],
+    [1998921, 'Brain storm drops 30ml', 'SKU011', '00071'],
+    [1998933, 'Zen mode drops 30ml', 'SKU012', '00076'],
+    [1998901, 'Zeep`s men`s health NEW', 'SKU013', '00411'],
+    [1998903, 'Zeep`s relax time NEW', 'SKU014', '00412'],
+    [1998899, 'Zeep`s focus energy berry NEW', 'SKU015', '00410']
     // Не заполнены, ждут подтверждения заказчика:
-    //   1797619 Zeep's Citrus  — это Men's Health (SKU013)?
-    //   1797617 Zeep's Fruits  — это Relax Time (SKU014)?
+    //   1901096 Mind Drops 30мл. и 1901094 Body Drops 30мл. (из МойСклада): в IIKO старая (00066/00083) или новая упаковка (00334/00335)?
+    // Zeep's Citrus (1797619) и Fruits (1797617) — это «железо» (IIKO 00260/00172), на складе СДЭК их нет.
     // Нет на складе СДЭК: drops 60ml, всё «80 капсул», Не Пиво, Не Вино, SUPERCOFEE, Chiters.
 ];
 
 (async () => {
     const apply = process.argv.includes('--apply');
-    for (const [id, name, sku] of MAP) console.log(`${id}  ${name}  →  ${sku}  ${SKU[sku][0]}  ${SKU[sku][1]} г`);
+    for (const [id, name, sku, iiko] of MAP) console.log(`${id}  ${name}  →  ${sku}  ${SKU[sku][0]}  ${SKU[sku][1]} г  | IIKO ${iiko || '—'}`);
     if (!apply) { console.log('\nПредварительный просмотр. Для записи добавьте --apply.'); return; }
     const pool = new Pool({
         host: process.env.DB_HOST, port: Number(process.env.DB_PORT) || 5432,
         database: process.env.DB_NAME, user: process.env.DB_USER, password: process.env.DB_PASSWORD
     });
-    for (const [id, name, sku] of MAP) {
+    const iikoIds = new Map((await pool.query(
+        `SELECT sku, external_id FROM external_products WHERE external_system = 'iiko'`)).rows.map(r => [r.sku, r.external_id]));
+    if (iikoIds.size === 0) console.log('Справочник IIKO пуст: сначала node connectors/iiko/sync-menu.js');
+    for (const [id, name, sku, iiko] of MAP) {
+        const iikoId = iiko ? iikoIds.get(iiko) || null : null;
+        if (iiko && !iikoId) console.log(`IIKO ${iiko} не найден в справочнике для ${name}`);
         await pool.query(
-            `INSERT INTO product_map (amo_product_id, amo_name, cdek_sku, weight_g) VALUES ($1, $2, $3, $4)
+            `INSERT INTO product_map (amo_product_id, amo_name, cdek_sku, weight_g, iiko_product_id) VALUES ($1, $2, $3, $4, $5)
              ON CONFLICT (amo_product_id) DO UPDATE SET cdek_sku = EXCLUDED.cdek_sku, weight_g = EXCLUDED.weight_g,
+                 iiko_product_id = COALESCE(EXCLUDED.iiko_product_id, product_map.iiko_product_id),
                  amo_name = COALESCE(product_map.amo_name, EXCLUDED.amo_name), updated_at = now()`,
-            [id, name, sku, SKU[sku][1]]
+            [id, name, sku, SKU[sku][1], iikoId]
         );
     }
     console.log(`\nЗаписано: ${MAP.length}`);
