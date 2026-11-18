@@ -35,6 +35,7 @@ export interface HubConfig {
         stages: { send: number | null; created: number | null; delivered: number | null; error: number | null; returned: number | null };
         fields: { method: number | null; country: number | null; deliveryType: number | null; city: number | null; address: number | null; pvz: number | null; track: number | null; warehouse: number | null; deliveryMode: number | null };
         manualWarehouses: string[];
+        requireCdekSku: boolean;
         defaults: { method: 'cdek' | 'karaganda' | null; country: 'KZ' | 'RU' | null; deliveryType: 'door' | 'pvz' | null };
         strictSum: boolean;
     };
@@ -110,6 +111,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): HubConfig {
                 country: (['KZ', 'RU'].includes(String(env.AMO_DEFAULT_COUNTRY)) ? env.AMO_DEFAULT_COUNTRY : null) as any,
                 deliveryType: (['door', 'pvz'].includes(String(env.AMO_DEFAULT_DELIVERY_TYPE)) ? env.AMO_DEFAULT_DELIVERY_TYPE : null) as any
             },
+            requireCdekSku: flag(env.CDEK_REQUIRE_SKU),
             strictSum: env.AMO_STRICT_SUM === undefined ? true : flag(env.AMO_STRICT_SUM)
         },
         cdek: {

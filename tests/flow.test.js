@@ -426,3 +426,13 @@ test('IIKO выключен: несопоставленный с IIKO товар
     assert.equal(sh.state, 'cdek_created', sh.error);
     await hub.close();
 });
+
+test('CDEK_REQUIRE_SKU: товар без артикула склада останавливает сделку', async () => {
+    const hub = await makeHub({ CDEK_REQUIRE_SKU: 'true', IIKO_WRITEOFF_ENABLED: 'false', API_1C_ENABLED: 'false' });
+    hub.gw.deals.set(46, makeDeal(46, { items: [{ amo_product_id: 777, name: 'Не Пиво', sku: null, quantity: 1, price_minor: 1500000 }] }));
+    await hub.dealChanged(46);
+    const sh = await hub.store.getShipment(46);
+    assert.equal(sh.state, 'error');
+    assert.match(sh.error, /нет на складе фулфилмента/);
+    await hub.close();
+});

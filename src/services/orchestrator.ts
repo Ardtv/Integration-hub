@@ -101,6 +101,9 @@ export class Orchestrator {
                 if (this.cfg.onec.enabled && !map.get(it.amo_product_id)?.onec_ref) {
                     e.push(`Товар «${it.name || it.amo_product_id}» не сопоставлен с карточкой 1С`);
                 }
+                if (this.cfg.amo.requireCdekSku && !map.get(it.amo_product_id)?.cdek_sku) {
+                    e.push(`Товара «${it.name || it.amo_product_id}» нет на складе фулфилмента СДЭК (не сопоставлен с артикулом склада)`);
+                }
                 if (it.price_minor <= 0) e.push(`У товара «${it.name || it.amo_product_id}» нет цены`);
                 if (it.quantity <= 0) e.push(`У товара «${it.name || it.amo_product_id}» нулевое количество`);
             }
