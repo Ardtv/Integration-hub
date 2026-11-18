@@ -52,21 +52,26 @@ export class Documents {
         return this.once(dealId, 'writeoff', opKey.writeoff(dealId), 'iiko', 'Списание в IIKO', async ({ deal, items, map, shipment }) => {
             const c = this.cfg.iiko;
             if (!c.writeoffEnabled) return { status: 'skipped', detail: 'Списание в IIKO выключено (IIKO_WRITEOFF_ENABLED). Спишите товар вручную.' };
-            if (!c.organizationId || !c.storeId || !c.expenseAccountId) {
-                throw new PermanentError('Для списания нужны IIKO_ORGANIZATION_ID, IIKO_STORE_ID и IIKO_EXPENSE_ACCOUNT_ID');
+            // Склад IIKO выбирается по полю «Склад» сделки (IIKO_STORE_BY_WAREHOUSE), иначе IIKO_STORE_ID.
+            const wf = this.cfg.amo.fields.warehouse;
+            const wh = String((wf && deal.fields?.[String(wf)]) || '').trim().toLowerCase();
+            const byWh = Object.entries(c.storeByWarehouse).find(([k]) => wh && wh.includes(k.trim().toLowerCase()));
+            const storeFrom = byWh ? String(byWh[1]) : c.storeId;
+            if (!c.organizationId || !storeFrom || !c.expenseAccountId) {
+                throw new PermanentError(`Для списания нужны IIKO_ORGANIZATION_ID, склад (IIKO_STORE_BY_WAREHOUSE для «${wh || 'склад не указан'}» или IIKO_STORE_ID) и IIKO_EXPENSE_ACCOUNT_ID`);
             }
             const lines = items.map((it, i) => {
                 const m = map.get(it.amo_product_id);
                 if (!m?.iiko_product_id) throw new PermanentError(`Товар «${it.name || it.amo_product_id}» не сопоставлен с IIKO`);
+                // Без единицы измерения IIKO берёт основную единицу товара.
                 const unit = m.iiko_unit_id || c.defaultUnitId;
-                if (!unit) throw new PermanentError(`Для товара «${it.name || it.amo_product_id}» не задана единица измерения IIKO`);
-                return { num: i + 1, product: m.iiko_product_id, amount: it.quantity, amountUnit: unit };
+                return { num: i + 1, product: m.iiko_product_id, amount: it.quantity, ...(unit ? { amountUnit: unit } : {}) };
             });
             // Формат взят из рабочего тестового запроса Этапа 2 (writeoff_document/create).
             const res = await this.gw.iiko.createWriteoff(dealId, {
                 organizationId: c.organizationId,
                 date: new Date().toISOString(),
-                storeFrom: c.storeId,
+                storeFrom,
                 expenseAccount: c.expenseAccountId,
                 isAutomatic: false,
                 isEditable: true,

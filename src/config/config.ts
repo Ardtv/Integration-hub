@@ -58,6 +58,7 @@ export interface HubConfig {
         storeId: string | null;
         expenseAccountId: string | null;
         defaultUnitId: string | null;
+        storeByWarehouse: Record<string, string>;
     };
     onec: {
         enabled: boolean;
@@ -139,7 +140,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): HubConfig {
             organizationId: env.IIKO_ORGANIZATION_ID || null,
             storeId: env.IIKO_STORE_ID || null,
             expenseAccountId: env.IIKO_EXPENSE_ACCOUNT_ID || null,
-            defaultUnitId: env.IIKO_DEFAULT_UNIT_ID || null
+            defaultUnitId: env.IIKO_DEFAULT_UNIT_ID || null,
+            storeByWarehouse: json('IIKO_STORE_BY_WAREHOUSE', env.IIKO_STORE_BY_WAREHOUSE)
         },
         onec: {
             enabled: flag(env.API_1C_ENABLED),

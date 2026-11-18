@@ -436,3 +436,16 @@ test('CDEK_REQUIRE_SKU: товар без артикула склада оста
     assert.match(sh.error, /нет на складе фулфилмента/);
     await hub.close();
 });
+
+test('списание IIKO: склад по полю «Склад» сделки, без единицы измерения', async () => {
+    const hub = await makeHub({ ...DOSTAVKA, IIKO_DEFAULT_UNIT_ID: '', IIKO_STORE_BY_WAREHOUSE: '{"Астана":"store-ast","Алматы":"store-ala"}', API_1C_ENABLED: 'false' });
+    hub.gw.deals.set(47, makeDeal(47, { fields: { 208: 'Астана', 209: 'Доставка', [IDS.field.address]: 'г. Астана, ул. Тестовая 1' } }));
+    await hub.dealChanged(47);
+    const sh = await hub.store.getShipment(47);
+    assert.equal(sh.state, 'cdek_created', sh.error);
+    await hub.cdekStatus(sh.cdek_uuid, 'RECEIVED_AT_SHIPMENT_WAREHOUSE');
+    const wo = hub.last('iiko', 'createWriteoff').body;
+    assert.equal(wo.storeFrom, 'store-ast');
+    assert.equal(wo.items[0].amountUnit, undefined);
+    await hub.close();
+});

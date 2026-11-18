@@ -30,6 +30,7 @@ export interface DealRow {
     customer_phone: string | null;
     customer_email: string | null;
     responsible_user_id: number | null;
+    fields?: Record<string, any>;
 }
 
 export interface DealItemRow {
