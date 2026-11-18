@@ -29,12 +29,24 @@ export async function buildFfOrder(deal: AmoDeal, intent: ShipmentIntent, map: M
     if (!wh) errors.push('Не определён склад фулфилмента: заполните «Склад» (Астана или Алматы) или настройте FF_BY_WAREHOUSE');
 
     const skus = deal.items.map(it => map.get(it.amo_product_id)?.cdek_sku).filter(Boolean) as string[];
-    const offers = skus.length ? await ff.offerIdsBySku(skus) : new Map<string, number>();
+    const offers = skus.length ? await ff.offersBySku(skus) : new Map<string, { id: number; stock: Record<string, number> }>();
+    // Сколько каждого артикула нужно всего: один товар склада может стоять в сделке несколькими позициями amo.
+    const need: Record<string, number> = {};
+    for (const it of deal.items) { const sku = map.get(it.amo_product_id)?.cdek_sku; if (sku) need[sku] = (need[sku] || 0) + it.quantity; }
+    const reported = new Set<string>();
     const orderProducts = deal.items.map(it => {
         const sku = map.get(it.amo_product_id)?.cdek_sku;
         const offer = sku ? offers.get(sku) : undefined;
-        if (!offer) errors.push(`Товара «${it.name || it.amo_product_id}» нет на складе фулфилмента${sku ? ` (артикул ${sku} не найден)` : ''}`);
-        return { productOffer: offer, count: it.quantity, price: it.price_minor / 100 };
+        if (!offer) {
+            errors.push(`Товара «${it.name || it.amo_product_id}» нет на складе фулфилмента${sku ? ` (артикул ${sku} не найден)` : ''}`);
+        } else if (cfg.ff.checkStock && wh && !reported.has(sku!)) {
+            const free = offer.stock[String(wh.warehouse)] || 0;
+            if (free < need[sku!]) {
+                reported.add(sku!);
+                errors.push(`На складе фулфилмента «${wh.name}» не хватает «${it.name || sku}»: нужно ${need[sku!]}, в наличии ${free}`);
+            }
+        }
+        return { productOffer: offer?.id, count: it.quantity, price: it.price_minor / 100 };
     });
 
     const tariff = intent.deliveryType === 'pvz' ? cfg.cdek.tariffPvz : cfg.cdek.tariffDoor;

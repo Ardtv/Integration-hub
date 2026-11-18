@@ -97,7 +97,7 @@ function fakeGateways() {
                 return { id: String(9000 + id) };
             },
             async findByExtId() { return null; },
-            async offerIdsBySku(skus) { return new Map(skus.filter(s => s !== 'NOSTOCK').map(s => [s, 100 + Number(String(s).replace(/\D/g, '') || 0)])); },
+            async offersBySku(skus) { return new Map(skus.filter(s => s !== 'NOSTOCK').map(s => [s, { id: 100 + Number(String(s).replace(/\D/g, '') || 0), stock: { 23692: s === 'LOWSTOCK' ? 1 : 50, 23693: 50 } }])); },
             async localityId(city) { return city ? 183123 : null; },
             async rateId(t) { return t ? 1000 + t : null; },
             async deliveryServiceId() { return 1; },

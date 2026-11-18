@@ -159,9 +159,9 @@ export class RealFfGateway implements FfGateway {
         if (!this.client) this.client = require('../../connectors/fulfillment/orderadmin-client');
         return this.client;
     }
-    private async cached<T>(key: string, load: () => Promise<T>): Promise<T> {
+    private async cached<T>(key: string, load: () => Promise<T>, ttlMs = 10 * 60 * 1000): Promise<T> {
         const hit = this.cache.get(key);
-        if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.value;
+        if (hit && Date.now() - hit.at < ttlMs) return hit.value;
         const value = await load();
         this.cache.set(key, { at: Date.now(), value });
         return value;
@@ -182,10 +182,16 @@ export class RealFfGateway implements FfGateway {
         return o ? toFfInfo(o) : null;
     }
 
-    async offerIdsBySku(skus: string[]): Promise<Map<string, number>> {
-        const all: any[] = await this.cached('offers', () => this.api().getAllOffers());
-        const m = new Map<string, number>();
-        for (const o of all) if (o.sku && skus.includes(String(o.sku)) && o.state !== 'inactive') m.set(String(o.sku), Number(o.id));
+    async offersBySku(skus: string[]): Promise<Map<string, { id: number; stock: Record<string, number> }>> {
+        // Остатки меняются, поэтому кэш короче, чем у справочников.
+        const all: any[] = await this.cached('offers', () => this.api().getAllOffers(), 2 * 60 * 1000);
+        const m = new Map<string, { id: number; stock: Record<string, number> }>();
+        for (const o of all) {
+            if (!o.sku || !skus.includes(String(o.sku)) || o.state === 'inactive') continue;
+            const stock: Record<string, number> = {};
+            for (const i of o.items || []) if (i.state === 'normal') stock[String(i.warehouse)] = (stock[String(i.warehouse)] || 0) + (Number(i.count) || 0);
+            m.set(String(o.sku), { id: Number(o.id), stock });
+        }
         return m;
     }
 

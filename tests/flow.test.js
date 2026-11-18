@@ -494,3 +494,15 @@ test('фулфилмент: склад Алматы, ПВЗ и товар без
     assert.match(sh.error, /нет на складе фулфилмента/);
     await hub.close();
 });
+
+test('фулфилмент: на складе не хватает товара — ошибка оформления с количеством', async () => {
+    const hub = await makeHub(FF);
+    await hub.store.setProductMap(11, { cdek_sku: 'LOWSTOCK' });
+    hub.gw.deals.set(54, makeDeal(54, { fields: { 208: 'Астана', [IDS.field.address]: 'г. Астана, ул. Тестовая 1' } }));
+    await hub.dealChanged(54);
+    const sh = await hub.store.getShipment(54);
+    assert.equal(sh.state, 'error');
+    assert.match(sh.error, /не хватает «Relax Time»: нужно 2, в наличии 1/);
+    assert.equal(hub.count('ff', 'createOrder'), 0);
+    await hub.close();
+});

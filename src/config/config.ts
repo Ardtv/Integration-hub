@@ -58,6 +58,7 @@ export interface HubConfig {
         deliveryServiceId: number | null;
         byWarehouse: Record<string, { warehouse: number; sender: number }>;
         paymentState: string;
+        checkStock: boolean;
         extra: Record<string, any>;
     };
     iiko: {
@@ -149,6 +150,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): HubConfig {
             deliveryServiceId: num(env.FF_DELIVERY_SERVICE_ID),
             byWarehouse: json('FF_BY_WAREHOUSE', env.FF_BY_WAREHOUSE) as any,
             paymentState: env.FF_PAYMENT_STATE || 'not_paid',
+            checkStock: env.FF_CHECK_STOCK === undefined ? true : flag(env.FF_CHECK_STOCK),
             extra: json('FF_ORDER_EXTRA_JSON', env.FF_ORDER_EXTRA_JSON)
         },
         iiko: {

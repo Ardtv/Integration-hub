@@ -41,7 +41,8 @@ export interface FfGateway {
     createOrder(dealId: number, body: Record<string, any>): Promise<{ id: string }>;
     findByExtId(extId: string): Promise<FfOrderInfo | null>;
     /** Справочники кабинета: только чтение, выполняются и в тестовом режиме. */
-    offerIdsBySku(skus: string[]): Promise<Map<string, number>>;
+    /** Товары склада по артикулу: id предложения и свободный остаток по складам (id склада → штук). */
+    offersBySku(skus: string[]): Promise<Map<string, { id: number; stock: Record<string, number> }>>;
     localityId(city: string): Promise<number | null>;
     rateId(tariffCode: number): Promise<number | null>;
     deliveryServiceId(): Promise<number | null>;
