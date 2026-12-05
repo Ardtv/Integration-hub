@@ -30,7 +30,7 @@ async function start() {
     const alerter = new TelegramAlerter(cfg);
     const worker = new QueueWorker(store, new EventHandler(store, orchestrator, documents), orchestrator, alerter);
 
-    const app = createApp(store, cfg);
+    const app = createApp(store, cfg, gateways.amo);
     // Хаб слушает только локальный интерфейс: наружу его публикует nginx.
     const server = app.listen(cfg.port, process.env.HUB_BIND || '127.0.0.1', () => {
         logger.info({ port: cfg.port, mode: cfg.mode }, cfg.mode === 'live'

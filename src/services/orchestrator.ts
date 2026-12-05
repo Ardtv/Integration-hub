@@ -69,6 +69,41 @@ export class Orchestrator {
         }
     }
 
+    /** Ручной запрос из карточки amo: использует ту же проверку и создание заказа, минуя триггер этапа. */
+    async handleShipmentSendRequest(dealId: number): Promise<string> {
+        if (!this.cfg.ff.enabled) return 'отправка в фулфилмент отключена';
+        const deal = await this.gw.amo.getDeal(dealId);
+        if (!deal) return 'сделка не найдена в amo';
+
+        const pipelines = this.cfg.amo.pipelineIds;
+        if (pipelines.length && deal.pipeline_id && !pipelines.includes(deal.pipeline_id)) {
+            return `воронка ${deal.pipeline_id} не обслуживается`;
+        }
+
+        await this.store.upsertDeal({
+            id: deal.id, pipeline_id: deal.pipeline_id, status_id: deal.status_id, name: deal.name,
+            price_minor: deal.price_minor, customer_name: deal.contact.name, customer_phone: deal.contact.phone,
+            customer_email: deal.contact.email, responsible_user_id: deal.responsible_user_id,
+            fields: deal.fields, amo_updated_at: deal.updated_at
+        }, deal.items);
+
+        const existing = await this.store.getShipment(dealId);
+        if (existing && ['cdek_created', 'shipped', 'delivered', 'returned'].includes(existing.state)) {
+            return 'заказ уже создан или отправлен';
+        }
+
+        const intent = readIntent(deal, this.cfg);
+        if (intent.method !== 'cdek') {
+            const message = 'Кнопка отправляет только заказы СДЭК ФФ. Проверьте поле «Склад» или «Способ отправки» в сделке.';
+            await this.store.saveShipment(dealId, { ...this.intentColumns(intent), state: 'error', error: message });
+            await this.gw.amo.addNote(dealId, message);
+            await this.gw.amo.addTask(dealId, 'Исправьте способ отправки в сделке и нажмите «Отправить в СДЭК ФФ» повторно.', deal.responsible_user_id);
+            if (this.cfg.amo.stages.error) await this.gw.amo.setStage(dealId, this.cfg.amo.stages.error, deal.pipeline_id);
+            return 'способ отправки не СДЭК';
+        }
+        return this.startShipment(deal, intent, existing);
+    }
+
     private intentColumns(intent: ShipmentIntent): Partial<ShipmentRow> {
         return {
             method: intent.method, country: intent.country, delivery_type: intent.deliveryType,

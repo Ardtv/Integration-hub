@@ -31,6 +31,13 @@ export interface HubConfig {
     amo: {
         domain: string | null;
         token: string | null;
+        widget: {
+            clientSecret: string | null;
+            clientUuid: string | null;
+            issuer: string | null;
+            audience: string | null;
+            origin: string | null;
+        };
         pipelineIds: number[];
         stages: { send: number | null; created: number | null; delivered: number | null; error: number | null; returned: number | null };
         fields: { method: number | null; country: number | null; deliveryType: number | null; city: number | null; address: number | null; pvz: number | null; track: number | null; warehouse: number | null; deliveryMode: number | null };
@@ -96,6 +103,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): HubConfig {
         amo: {
             domain: env.AMO_API_DOMAIN || null,
             token: env.AMO_API_TOKEN || null,
+            widget: {
+                clientSecret: env.AMO_WIDGET_CLIENT_SECRET || null,
+                clientUuid: env.AMO_WIDGET_CLIENT_UUID || null,
+                issuer: env.AMO_WIDGET_ISSUER || null,
+                audience: env.AMO_WIDGET_AUDIENCE || null,
+                origin: env.AMO_WIDGET_ORIGIN || null
+            },
             pipelineIds: list(env.AMO_PIPELINE_IDS).map(Number).filter(Number.isFinite),
             stages: {
                 send: num(env.AMO_STAGE_SEND),

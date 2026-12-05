@@ -4,6 +4,7 @@
 export const EVENTS = {
     TEST: 'test',
     AMO_DEAL_CHANGED: 'amo.deal.changed',
+    SHIPMENT_SEND_REQUEST: 'shipment.send.request',
     AMO_DEAL_DELETED: 'amo.deal.deleted',
     CDEK_ORDER_STATUS: 'cdek.order.status',
     FF_STOCK_UPDATED: 'fulfillment.stock.updated',
@@ -31,6 +32,7 @@ export function validateEvent(eventType: string, payload: any): string | null {
         case EVENTS.TEST:
             return null;
         case EVENTS.AMO_DEAL_CHANGED:
+        case EVENTS.SHIPMENT_SEND_REQUEST:
         case EVENTS.AMO_DEAL_DELETED:
         case EVENTS.SHIPMENT_WRITEOFF:
         case EVENTS.SHIPMENT_SALE:

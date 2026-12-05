@@ -107,6 +107,40 @@ export class Store {
         return r.rows[0] ? mapEvent(r.rows[0]) : null;
     }
 
+    /** Ставит ручную отправку из виджета. Advisory lock не позволяет двум кликам создать параллельные запросы. */
+    async enqueueShipmentSend(dealId: number, tokenId: string): Promise<{ event: QueueEvent | null; alreadyQueued: boolean }> {
+        const client = await this.pool.connect();
+        try {
+            await client.query('BEGIN');
+            await client.query('SELECT pg_advisory_xact_lock(hashtext($1)::bigint)', [`shipment-send:${dealId}`]);
+            const active = await client.query(
+                `SELECT * FROM integration_queue
+                  WHERE event_type = $1 AND source = 'amo_widget' AND deal_id = $2
+                    AND status IN ('pending', 'processing', 'failed')
+                  ORDER BY id DESC LIMIT 1`,
+                ['shipment.send.request', dealId]
+            );
+            if (active.rows[0]) {
+                await client.query('COMMIT');
+                return { event: mapEvent(active.rows[0]), alreadyQueued: true };
+            }
+            const inserted = await client.query(
+                `INSERT INTO integration_queue (event_type, source, payload, operation_key, priority, deal_id, max_retries)
+                 VALUES ($1, 'amo_widget', $2, $3, 5, $4, 5)
+                 ON CONFLICT (operation_key) DO NOTHING
+                 RETURNING *`,
+                ['shipment.send.request', JSON.stringify({ deal_id: dealId }), `amo-widget:shipment-send:${dealId}:${tokenId}`, dealId]
+            );
+            await client.query('COMMIT');
+            return { event: inserted.rows[0] ? mapEvent(inserted.rows[0]) : null, alreadyQueued: !inserted.rows[0] };
+        } catch (e) {
+            await client.query('ROLLBACK').catch(() => undefined);
+            throw e;
+        } finally {
+            client.release();
+        }
+    }
+
     /** Атомарно забирает события в работу: два воркера не возьмут одно и то же. */
     async claim(limit: number): Promise<QueueEvent[]> {
         const r = await this.pool.query(

@@ -6,11 +6,40 @@ import { HubConfig } from '../config/config';
 import { EVENTS, opKey, validateEvent } from '../contracts/events';
 import { Store } from '../store/store';
 import { logger } from '../config/logger';
+import { AmoGateway } from '../gateways/types';
 
 function safeEqual(a: string, b: string): boolean {
     const x = Buffer.from(a);
     const y = Buffer.from(b);
     return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+
+function verifyWidgetToken(token: string, cfg: HubConfig): { jti: string } | null {
+    const auth = cfg.amo.widget;
+    if (!auth.clientSecret || !auth.clientUuid || !auth.issuer || !auth.audience) return null;
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    try {
+        const header = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
+        const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+        if (header.alg !== 'HS256') return null;
+        const expected = crypto.createHmac('sha256', auth.clientSecret).update(`${parts[0]}.${parts[1]}`).digest('base64url');
+        if (!safeEqual(expected, parts[2])) return null;
+
+        const now = Math.floor(Date.now() / 1000);
+        const normalizeUrl = (value: unknown) => String(value || '').replace(/\/+$/, '');
+        const acceptedAudiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+        const audienceMatches = acceptedAudiences.some((value: unknown) => normalizeUrl(value) === normalizeUrl(auth.audience));
+        const issuer = String(claims.iss || '').replace(/\/$/, '');
+        if (!audienceMatches || issuer !== normalizeUrl(auth.issuer) || claims.client_uuid !== auth.clientUuid) return null;
+        if (!Number.isFinite(Number(claims.exp)) || Number(claims.exp) <= now) return null;
+        if (Number.isFinite(Number(claims.nbf)) && Number(claims.nbf) > now + 30) return null;
+        if (!Number.isFinite(Number(claims.iat)) || Number(claims.iat) > now + 30 || now - Number(claims.iat) > 30 * 60) return null;
+        if (!claims.jti || !claims.account_id || !claims.user_id) return null;
+        return { jti: String(claims.jti).slice(0, 100) };
+    } catch {
+        return null;
+    }
 }
 
 const DOC_KINDS: Record<string, { event: string; key: (id: number) => string }> = {
@@ -20,7 +49,7 @@ const DOC_KINDS: Record<string, { event: string; key: (id: number) => string }> 
     return_1c: { event: EVENTS.SHIPMENT_RETURN_1C, key: opKey.return1c }
 };
 
-export function createApp(store: Store, cfg: HubConfig) {
+export function createApp(store: Store, cfg: HubConfig, amo?: AmoGateway) {
     const app = express();
     app.disable('x-powered-by');
     app.use(helmet({ contentSecurityPolicy: false }));
@@ -46,6 +75,10 @@ export function createApp(store: Store, cfg: HubConfig) {
         }
     }));
 
+    // OAuth code amoCRM нужен этому виджету только для подтверждения установки.
+    // Не сохраняем и не выводим его; для этого URL в nginx нужно отключить access log.
+    app.get('/api/widget/oauth/callback', (_req, res) => res.status(200).send('Виджет подключён. Вернитесь в amoCRM.'));
+
     // Страница панели статична и секретов не содержит: данные она получает через API с токеном.
     app.get('/panel', (_req, res) => res.sendFile(path.join(__dirname, '..', '..', 'public', 'panel.html')));
 
@@ -61,6 +94,47 @@ export function createApp(store: Store, cfg: HubConfig) {
         const event = await store.enqueue({ eventType, source, payload, operationKey: String(operationKey), priority, dealId });
         if (!event) return res.status(200).json({ status: 'duplicate' });
         res.status(202).json({ status: 'accepted', eventId: event.id });
+    }));
+
+    // Запрос из приватного amo-виджета: только краткоживущий JWT amoCRM, не HUB_API_TOKEN.
+    const widgetCors = (req: Request, res: Response, next: NextFunction) => {
+        const origin = String(req.headers.origin || '');
+        if (!cfg.amo.widget.origin || origin !== cfg.amo.widget.origin) {
+            return res.status(403).json({ error: 'Недопустимый источник запроса' });
+        }
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Vary', 'Origin');
+        res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Auth-Token');
+        if (req.method === 'OPTIONS') return res.sendStatus(204);
+        next();
+    };
+    app.options('/api/widget/send-ff', widgetCors);
+    app.post('/api/widget/send-ff', widgetCors, wrap(async (req, res) => {
+        if (!amo || !cfg.amo.widget.clientSecret || !cfg.amo.widget.clientUuid || !cfg.amo.widget.issuer || !cfg.amo.widget.audience) {
+            return res.status(503).json({ error: 'Виджет ещё не настроен на сервере' });
+        }
+        const token = String(req.headers['x-auth-token'] || '');
+        const claims = verifyWidgetToken(token, cfg);
+        if (!claims) return res.status(401).json({ error: 'Не удалось подтвердить пользователя amoCRM' });
+
+        const dealId = Number(req.body?.deal_id);
+        if (!Number.isSafeInteger(dealId) || dealId <= 0) return res.status(400).json({ error: 'Некорректный ID сделки' });
+        if (!cfg.ff.enabled) return res.status(409).json({ error: 'Канал фулфилмента отключён в хабе' });
+
+        const deal = await amo.getDeal(dealId);
+        if (!deal) return res.status(404).json({ error: 'Сделка не найдена в amoCRM' });
+        if (cfg.amo.pipelineIds.length && deal.pipeline_id && !cfg.amo.pipelineIds.includes(deal.pipeline_id)) {
+            return res.status(409).json({ error: 'Эта воронка не обслуживается хабом' });
+        }
+
+        const shipment = await store.getShipment(dealId);
+        if (shipment && ['cdek_created', 'shipped', 'delivered', 'returned'].includes(shipment.state)) {
+            return res.status(409).json({ error: 'Заказ уже создан или отправлен' });
+        }
+
+        const queued = await store.enqueueShipmentSend(dealId, claims.jti);
+        res.status(202).json({ status: queued.alreadyQueued ? 'already_queued' : 'queued', eventId: queued.event?.id ?? null });
     }));
 
     // ───────── панель контроля ─────────

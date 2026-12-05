@@ -14,6 +14,8 @@ export class EventHandler {
                 return 'тестовое событие';
             case EVENTS.AMO_DEAL_CHANGED:
                 return this.orchestrator.handleDealChanged(Number(p.deal_id));
+            case EVENTS.SHIPMENT_SEND_REQUEST:
+                return this.orchestrator.handleShipmentSendRequest(Number(p.deal_id));
             case EVENTS.AMO_DEAL_DELETED:
                 return 'удаление сделки: отправка и документы не изменяются';
             case EVENTS.CDEK_ORDER_STATUS:
